@@ -39,3 +39,22 @@ def daftar_riwayat(db: Session, id_user: str, limit: int = 20, offset: int = 0):
         .offset(offset)
     )
     return db.execute(stmt).all()
+
+def hapus_riwayat(db: Session, id_user: str, id_deteksi: str) -> bool:
+    """Hapus satu riwayat milik user. Return False kalau tidak ada / bukan miliknya."""
+    deteksi = db.execute(
+        select(HistoriDeteksi).where(
+            HistoriDeteksi.id_deteksi == id_deteksi,
+            HistoriDeteksi.id_user == id_user,  # wajib: hanya milik sendiri
+        )
+    ).scalar_one_or_none()
+    if deteksi is None:
+        return False
+
+    # Pesan SMS-nya ikut dihapus supaya tidak ada data yatim di pesan_sms.
+    sms = db.get(PesanSms, deteksi.id_sms)
+    db.delete(deteksi)
+    if sms is not None:
+        db.delete(sms)
+    db.commit()
+    return True

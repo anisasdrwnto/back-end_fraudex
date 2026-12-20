@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -44,3 +44,14 @@ def riwayat(
         )
         for d, isi in baris
     ]
+
+@router.delete("/riwayat/{id_deteksi}", status_code=204)
+def hapus_riwayat(
+    id_deteksi: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    ada = deteksi_repo.hapus_riwayat(db, user.id_user, id_deteksi)
+    if not ada:
+        raise HTTPException(status_code=404, detail="Riwayat tidak ditemukan.")
+    return Response(status_code=204)

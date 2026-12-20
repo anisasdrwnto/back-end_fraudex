@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -6,16 +9,28 @@ from app.core.database import get_db
 from app.core.deps import require_role
 from app.models.feedback import Feedback, StatusFeedback
 from app.models.histori_deteksi import HistoriDeteksi
+from app.models.pesan_sms import PesanSms
 from app.models.user import User, UserRole
 from app.schemas.admin import (
     AdminStats,
+    DeteksiAdminOut,
+    DeteksiAdminPage,
     FeedbackAdminOut,
     FeedbackAdminUpdate,
     UserAdminOut,
     UserAdminUpdate,
 )
+from app.schemas.auth import RegisterRequest
+from app.services import auth_service
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+class UserAdminCreate(BaseModel):
+    nama: str = Field(min_length=2, max_length=100)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=64)
+    role: Literal["admin", "user"] = "user"
 
 
 # ----------------------------------------------------------- statistik
@@ -42,6 +57,39 @@ def statistik(
     )
 
 
+# ------------------------------------------------------ laporan deteksi
+@router.get("/deteksi", response_model=DeteksiAdminPage)
+def daftar_deteksi(
+    limit: int = Query(5, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_role("admin")),
+):
+    total = db.scalar(select(func.count()).select_from(HistoriDeteksi)) or 0
+    baris = db.execute(
+        select(HistoriDeteksi, PesanSms.isi_pesan, User.nama)
+        .join(PesanSms, PesanSms.id_sms == HistoriDeteksi.id_sms)
+        .join(User, User.id_user == HistoriDeteksi.id_user)
+        .order_by(HistoriDeteksi.tanggal_deteksi.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return DeteksiAdminPage(
+        total=total,
+        items=[
+            DeteksiAdminOut(
+                id_deteksi=d.id_deteksi,
+                nama_user=nama,
+                isi_pesan=isi,
+                tingkat_risiko=d.tingkat_risiko.value,
+                skor_kepercayaan=d.skor_kepercayaan,
+                tanggal_deteksi=d.tanggal_deteksi,
+            )
+            for d, isi, nama in baris
+        ],
+    )
+
+
 # ------------------------------------------------------------ pengguna
 def _user_out(u: User) -> UserAdminOut:
     return UserAdminOut(
@@ -60,6 +108,32 @@ def daftar_user(
 ):
     users = db.scalars(select(User).order_by(User.created_at)).all()
     return [_user_out(u) for u in users]
+
+
+@router.post("/users", response_model=UserAdminOut, status_code=status.HTTP_201_CREATED)
+def tambah_user(
+    body: UserAdminCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_role("admin")),
+):
+    email = body.email.strip().lower()
+
+    # Pakai alur register yang sudah ada: hash password, cek email dobel,
+    # dan pembuatan ID (USR01, USR02, ...) ikut aturan yang sama.
+    # CATATAN: sesuaikan nama field RegisterRequest dengan app/schemas/auth.py
+    auth_service.register(
+        db,
+        RegisterRequest(name=body.nama.strip(), email=email, password=body.password),
+    )
+
+    u = db.scalar(select(User).where(User.email == email))
+    if u is None:
+        raise HTTPException(status_code=500, detail="Gagal membuat pengguna.")
+    if body.role != u.role.value:
+        u.role = UserRole(body.role)
+        db.commit()
+        db.refresh(u)
+    return _user_out(u)
 
 
 @router.put("/users/{id_user}", response_model=UserAdminOut)

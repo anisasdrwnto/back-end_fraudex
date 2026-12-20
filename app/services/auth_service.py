@@ -114,3 +114,14 @@ def google_login(db: Session, credential: str) -> TokenResponse:
         if user is None:
             raise HTTPException(status_code=409, detail="Gagal membuat akun, coba lagi.")
     return _token_response(user)
+
+def tambah_user(db, data):
+    if user_repo.get_by_email(db, data.email):
+        raise HTTPException(status_code=409, detail="Email sudah terdaftar.")
+    return user_repo.create(
+        db,
+        nama=data.nama,
+        email=data.email,
+        password_hash=hash_password(data.password),  # fungsi hash yang sama dengan register
+        role=data.role,
+    )
