@@ -26,7 +26,7 @@ class Feedback(Base):
     id_feedback: Mapped[str] = mapped_column(String(30), primary_key=True)  # FB01, FB02, ...
     id_deteksi: Mapped[str | None] = mapped_column(
         String(30),
-        ForeignKey("histori_deteksi.id_deteksi", ondelete="CASCADE"),
+        ForeignKey("histori_deteksi.id_deteksi", ondelete="SET NULL"),
         index=True,
         nullable=True,
     )
